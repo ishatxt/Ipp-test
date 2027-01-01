@@ -314,23 +314,25 @@ static void draw_pane(Renderer *r, Editor *ed, const Theme *th, const PaneRect *
     for (int lr = 0; lr < pr->rows; lr++) {
         int sr = pr->row + lr;
         size_t file_r = p_scroll_r + (size_t)lr;
-        int is_cur_line = (is_active && file_r == p_cur_r && file_r < ed->buf.line_count);
+        int is_cur_line = (is_active && ed->show_cursorline && file_r == p_cur_r && file_r < ed->buf.line_count);
         Color row_bg = is_cur_line ? th->cursor_line : base_bg;
 
         clear_rect(r, sr, pr->col, 1, pr->cols, th->fg, row_bg);
 
         if (file_r >= ed->buf.line_count) {
-            if (num_width > 0) {
-                put_cell(r, sr, pr->col + num_width - 1, '~', 1, th->tilde_fg, base_bg, 0);
-            } else {
-                put_cell(r, sr, pr->col, '~', 1, th->tilde_fg, base_bg, 0);
+            if (ed->show_tilde) {
+                if (num_width > 0) {
+                    put_cell(r, sr, pr->col + num_width - 1, '~', 1, th->tilde_fg, base_bg, 0);
+                } else {
+                    put_cell(r, sr, pr->col, '~', 1, th->tilde_fg, base_bg, 0);
+                }
             }
             continue;
         }
 
         if (num_width > 0) {
             char num_buf[24];
-            if (is_cur_line) {
+            if (is_active && file_r == p_cur_r) {
                 snprintf(num_buf, sizeof(num_buf), "%*zu", num_width, file_r + 1);
                 put_str_clipped(r, sr, pr->col, pr->col + gw, num_buf,
                                 th->gutter_active_fg, row_bg, CELL_ATTR_BOLD);
@@ -362,10 +364,12 @@ static void draw_pane(Renderer *r, Editor *ed, const Theme *th, const PaneRect *
             } else break;
         }
 
-        for (size_t gcol = (size_t)ed->tab_width; gcol < lead_ws_cols; gcol += (size_t)ed->tab_width) {
-            if (gcol >= p_scroll_c && gcol < p_scroll_c + (size_t)text_cols) {
-                int sx = pr->col + gw + (int)(gcol - p_scroll_c);
-                put_cell(r, sr, sx, 0x258F, 1, th->indent_guide, row_bg, 0);
+        if (ed->show_indentguides) {
+            for (size_t gcol = (size_t)ed->tab_width; gcol < lead_ws_cols; gcol += (size_t)ed->tab_width) {
+                if (gcol >= p_scroll_c && gcol < p_scroll_c + (size_t)text_cols) {
+                    int sx = pr->col + gw + (int)(gcol - p_scroll_c);
+                    put_cell(r, sr, sx, 0x258F, 1, th->indent_guide, row_bg, 0);
+                }
             }
         }
 
@@ -416,7 +420,7 @@ static void draw_pane(Renderer *r, Editor *ed, const Theme *th, const PaneRect *
                 }
 
                 int sx = text_left + (int)(dcol - p_scroll_c);
-                if (cp == '\t') {
+                if (ed->show_indentguides && cp == '\t') {
                     for (int t = 0; t < w && sx + t < pane_right; t++) {
                         if (sx + t >= text_left) {
                             size_t abs_col = dcol + (size_t)t;
@@ -426,9 +430,15 @@ static void draw_pane(Renderer *r, Editor *ed, const Theme *th, const PaneRect *
                                      is_guide ? th->indent_guide : fg, bg, is_guide ? 0 : attrs);
                         }
                     }
+                } else if (cp == '\t') {
+                    for (int t = 0; t < w && sx + t < pane_right; t++) {
+                        if (sx + t >= text_left) {
+                            put_cell(r, sr, sx + t, ' ', 1, fg, bg, attrs);
+                        }
+                    }
                 } else if (cp == ' ') {
                     size_t abs_col = dcol;
-                    int is_guide = (abs_col > 0 && abs_col < lead_ws_cols &&
+                    int is_guide = (ed->show_indentguides && abs_col > 0 && abs_col < lead_ws_cols &&
                                     (abs_col % (size_t)ed->tab_width) == 0 &&
                                     color_eq(bg, row_bg));
                     if (sx >= text_left && sx < pane_right) {
@@ -442,6 +452,36 @@ static void draw_pane(Renderer *r, Editor *ed, const Theme *th, const PaneRect *
             }
             dcol += (size_t)w;
             i += adv;
+        }
+
+        /* Secondary multicursor crisp accent highlights on this line. */
+        if (is_active && mc_is_active(&ed->mc)) {
+            int pane_right_mc = pr->col + pr->cols;
+            int text_left_mc = pr->col + gw;
+            for (int ci = 0; ci < ed->mc.count; ci++) {
+                if (ci == ed->mc.primary_idx) continue;
+                const CursorEntry *ce = &ed->mc.items[ci];
+                if (ce->row != file_r) continue;
+                size_t cdcol = utf8_display_col(lstr, llen, ce->col, ed->tab_width);
+                if (cdcol >= p_scroll_c && cdcol < p_scroll_c + (size_t)text_cols) {
+                    int sx = text_left_mc + (int)(cdcol - p_scroll_c);
+                    if (sx >= text_left_mc && sx < pane_right_mc) {
+                        uint32_t mcp = ' ';
+                        int mw = 1;
+                        if (ce->col < llen) {
+                            utf8_decode(lstr + ce->col, llen - ce->col, &mcp);
+                            mw = utf8_char_width(mcp);
+                            if (mcp == '\t' || mw <= 0) { mcp = ' '; mw = 1; }
+                        }
+                        put_cell(r, sr, sx, mcp, (uint8_t)mw,
+                                 th->mode_visual_fg, th->mode_visual_bg, CELL_ATTR_BOLD);
+                        if (mw == 2 && sx + 1 < pane_right_mc) {
+                            put_cell(r, sr, sx + 1, 0, 0,
+                                     th->mode_visual_fg, th->mode_visual_bg, CELL_ATTR_BOLD);
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -526,9 +566,9 @@ static void draw_finder_modal(Renderer *r, const Editor *ed, const Theme *th,
 
 static void draw_theme_picker_modal(Renderer *r, const Editor *ed, const Theme *th) {
     int n = theme_count();
-    int mw = 36;
+    int mw = 38;
     if (mw > r->cols - 4) mw = r->cols - 4;
-    int mh = n + 4;
+    int mh = n + 5;
     if (mh > r->rows - 2) mh = r->rows - 2;
     int top = (r->rows - mh) / 2;
     int left = (r->cols - mw) / 2;
@@ -538,7 +578,7 @@ static void draw_theme_picker_modal(Renderer *r, const Editor *ed, const Theme *
     Color bg = th->toast_bg;
     draw_box(r, top, left, mh, mw, th->toast_border, bg, " Theme Picker ", th->gutter_active_fg);
 
-    for (int i = 0; i < n && (top + 2 + i) < top + mh - 1; i++) {
+    for (int i = 0; i < n && (top + 2 + i) < top + mh - 2; i++) {
         const Theme *cand = theme_get(i);
         int rr = top + 2 + i;
         int is_sel = (i == ed->theme_picker_idx);
@@ -550,10 +590,13 @@ static void draw_theme_picker_modal(Renderer *r, const Editor *ed, const Theme *
         }
         put_str_clipped(r, rr, left + 4, left + mw - 8, cand->name, rfg, rbg,
                         is_sel ? CELL_ATTR_BOLD : 0);
-        /* Tiny 3-swatch preview */
         put_cell(r, rr, left + mw - 6, 0x2588, 1, cand->mode_normal_bg, rbg, 0);
         put_cell(r, rr, left + mw - 5, 0x2588, 1, cand->syn_keyword, rbg, 0);
         put_cell(r, rr, left + mw - 4, 0x2588, 1, cand->syn_string, rbg, 0);
+    }
+    if (mh >= 6) {
+        put_str_clipped(r, top + mh - 2, left + 2, left + mw - 2,
+                        "j/k preview  Enter save  Esc", th->status_dim_fg, bg, 0);
     }
 }
 
@@ -624,13 +667,24 @@ static void populate_grid(Renderer *r, Editor *ed, uint64_t now_ns,
     Color mode_fg = th->mode_normal_fg;
     if (ed->mode == MODE_INSERT) {
         mode_label = " INSERT "; mode_bg = th->mode_insert_bg; mode_fg = th->mode_insert_fg;
+    } else if (ed->mode == MODE_REPLACE) {
+        mode_label = " REPLACE "; mode_bg = th->mode_command_bg; mode_fg = th->mode_command_fg;
     } else if (ed->mode == MODE_VISUAL) {
         mode_label = " VISUAL "; mode_bg = th->mode_visual_bg; mode_fg = th->mode_visual_fg;
     } else if (ed->mode == MODE_COMMAND) {
         mode_label = " COMMAND "; mode_bg = th->mode_command_bg; mode_fg = th->mode_command_fg;
+    } else if (mc_is_active(&ed->mc)) {
+        mode_label = " MULTI "; mode_bg = th->mode_visual_bg; mode_fg = th->mode_visual_fg;
     }
     put_str(r, st_row, 0, mode_label, mode_fg, mode_bg, CELL_ATTR_BOLD);
     int left_x = (int)strlen(mode_label) + 1;
+
+    if (mc_is_active(&ed->mc)) {
+        char mbadge[32];
+        snprintf(mbadge, sizeof(mbadge), " MULTI \xC3\x97%d ", ed->mc.count);
+        put_str(r, st_row, left_x, mbadge, th->mode_command_fg, th->mode_command_bg, CELL_ATTR_BOLD);
+        left_x += (int)utf8_display_col(mbadge, strlen(mbadge), strlen(mbadge), 4) + 1;
+    }
 
     const char *fname = "[No Name]";
     if (ed->buf.path && ed->buf.path[0]) {
@@ -766,9 +820,12 @@ size_t render_build_frame(Renderer *r, Editor *ed, uint64_t now_ns) {
         }
     }
 
-    int shape = (ed->mode == MODE_INSERT || ed->mode == MODE_COMMAND || ed->finder.open)
-                    ? CURSOR_SHAPE_BAR
-                    : CURSOR_SHAPE_BLOCK;
+    int shape = CURSOR_SHAPE_BLOCK;
+    if (ed->mode == MODE_INSERT || ed->mode == MODE_COMMAND || ed->finder.open) {
+        shape = CURSOR_SHAPE_BAR;
+    } else if (ed->mode == MODE_REPLACE) {
+        shape = CURSOR_SHAPE_UNDERLINE;
+    }
     if (shape != r->last_cursor_shape || full) {
         arena_append(r, "\x1b[", 2);
         arena_append_u32_dec(r, (uint32_t)shape);

@@ -1,10 +1,71 @@
+#ifndef _WIN32
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#endif
+
 #include "theme.h"
 
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <direct.h>
+#include <fcntl.h>
+#include <io.h>
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #define RGB(rr, gg, bb) { (uint8_t)(rr), (uint8_t)(gg), (uint8_t)(bb), 0 }
 
 static const Theme THEMES[] = {
+    {
+        .name = "neon",
+        .bg = RGB(10, 10, 20),
+        .fg = RGB(234, 234, 245),
+        .cursor_line = RGB(22, 20, 42),
+        .gutter_fg = RGB(82, 80, 118),
+        .gutter_active_fg = RGB(0, 245, 255),
+        .tilde_fg = RGB(58, 52, 92),
+        .indent_guide = RGB(34, 30, 62),
+        .bracket_bg = RGB(56, 30, 88),
+        .bracket_fg = RGB(0, 245, 255),
+        .selection_bg = RGB(66, 26, 98),
+        .selection_fg = RGB(255, 245, 255),
+        .search_bg = RGB(255, 46, 166),
+        .search_fg = RGB(12, 8, 20),
+        .status_bg = RGB(14, 13, 28),
+        .status_fg = RGB(224, 226, 248),
+        .status_dim_fg = RGB(124, 120, 166),
+        .mode_normal_bg = RGB(0, 245, 255),
+        .mode_normal_fg = RGB(7, 10, 18),
+        .mode_insert_bg = RGB(57, 255, 154),
+        .mode_insert_fg = RGB(6, 19, 14),
+        .mode_visual_bg = RGB(255, 46, 166),
+        .mode_visual_fg = RGB(20, 6, 18),
+        .mode_command_bg = RGB(189, 92, 255),
+        .mode_command_fg = RGB(14, 6, 24),
+        .toast_bg = RGB(18, 16, 36),
+        .toast_fg = RGB(234, 234, 245),
+        .toast_border = RGB(0, 245, 255),
+        .toast_err_fg = RGB(255, 118, 178),
+        .toast_err_border = RGB(255, 46, 120),
+        .syn_keyword = RGB(255, 46, 166),
+        .syn_type = RGB(0, 245, 255),
+        .syn_string = RGB(80, 255, 160),
+        .syn_comment = RGB(98, 96, 138),
+        .syn_number = RGB(255, 165, 64),
+        .syn_func = RGB(86, 194, 255),
+        .syn_preproc = RGB(189, 92, 255),
+        .syn_operator = RGB(255, 110, 199),
+    },
     {
         .name = "obsidian-mint",
         .bg = RGB(13, 17, 23),
@@ -166,44 +227,84 @@ static const Theme THEMES[] = {
         .syn_operator = RGB(131, 165, 152),
     },
     {
-        .name = "neon",
-        .bg = RGB(10, 10, 20),
-        .fg = RGB(234, 234, 245),
-        .cursor_line = RGB(22, 20, 42),
-        .gutter_fg = RGB(82, 80, 118),
-        .gutter_active_fg = RGB(0, 245, 255),
-        .tilde_fg = RGB(58, 52, 92),
-        .indent_guide = RGB(34, 30, 62),
-        .bracket_bg = RGB(56, 30, 88),
-        .bracket_fg = RGB(0, 245, 255),
-        .selection_bg = RGB(66, 26, 98),
-        .selection_fg = RGB(255, 245, 255),
-        .search_bg = RGB(255, 46, 166),
-        .search_fg = RGB(12, 8, 20),
-        .status_bg = RGB(14, 13, 28),
-        .status_fg = RGB(224, 226, 248),
-        .status_dim_fg = RGB(124, 120, 166),
-        .mode_normal_bg = RGB(0, 245, 255),
-        .mode_normal_fg = RGB(7, 10, 18),
-        .mode_insert_bg = RGB(57, 255, 154),
-        .mode_insert_fg = RGB(6, 19, 14),
-        .mode_visual_bg = RGB(255, 46, 166),
-        .mode_visual_fg = RGB(20, 6, 18),
-        .mode_command_bg = RGB(189, 92, 255),
-        .mode_command_fg = RGB(14, 6, 24),
-        .toast_bg = RGB(18, 16, 36),
-        .toast_fg = RGB(234, 234, 245),
-        .toast_border = RGB(0, 245, 255),
-        .toast_err_fg = RGB(255, 118, 178),
-        .toast_err_border = RGB(255, 46, 120),
-        .syn_keyword = RGB(255, 46, 166),
-        .syn_type = RGB(0, 245, 255),
-        .syn_string = RGB(80, 255, 160),
-        .syn_comment = RGB(98, 96, 138),
-        .syn_number = RGB(255, 165, 64),
-        .syn_func = RGB(86, 194, 255),
-        .syn_preproc = RGB(189, 92, 255),
-        .syn_operator = RGB(255, 110, 199),
+        .name = "nord",
+        .bg = RGB(46, 52, 64),
+        .fg = RGB(216, 222, 233),
+        .cursor_line = RGB(59, 66, 82),
+        .gutter_fg = RGB(76, 86, 106),
+        .gutter_active_fg = RGB(136, 192, 208),
+        .tilde_fg = RGB(67, 76, 94),
+        .indent_guide = RGB(59, 66, 82),
+        .bracket_bg = RGB(76, 86, 106),
+        .bracket_fg = RGB(143, 188, 187),
+        .selection_bg = RGB(67, 76, 94),
+        .selection_fg = RGB(236, 239, 244),
+        .search_bg = RGB(235, 203, 139),
+        .search_fg = RGB(46, 52, 64),
+        .status_bg = RGB(40, 45, 56),
+        .status_fg = RGB(216, 222, 233),
+        .status_dim_fg = RGB(129, 145, 173),
+        .mode_normal_bg = RGB(136, 192, 208),
+        .mode_normal_fg = RGB(36, 41, 51),
+        .mode_insert_bg = RGB(163, 190, 140),
+        .mode_insert_fg = RGB(36, 41, 51),
+        .mode_visual_bg = RGB(180, 142, 173),
+        .mode_visual_fg = RGB(36, 41, 51),
+        .mode_command_bg = RGB(235, 203, 139),
+        .mode_command_fg = RGB(36, 41, 51),
+        .toast_bg = RGB(59, 66, 82),
+        .toast_fg = RGB(236, 239, 244),
+        .toast_border = RGB(136, 192, 208),
+        .toast_err_fg = RGB(191, 97, 106),
+        .toast_err_border = RGB(191, 97, 106),
+        .syn_keyword = RGB(129, 161, 193),
+        .syn_type = RGB(143, 188, 187),
+        .syn_string = RGB(163, 190, 140),
+        .syn_comment = RGB(104, 118, 142),
+        .syn_number = RGB(180, 142, 173),
+        .syn_func = RGB(136, 192, 208),
+        .syn_preproc = RGB(208, 135, 112),
+        .syn_operator = RGB(129, 161, 193),
+    },
+    {
+        .name = "rose-pine",
+        .bg = RGB(25, 23, 36),
+        .fg = RGB(224, 222, 244),
+        .cursor_line = RGB(38, 35, 58),
+        .gutter_fg = RGB(110, 106, 134),
+        .gutter_active_fg = RGB(235, 188, 186),
+        .tilde_fg = RGB(64, 61, 82),
+        .indent_guide = RGB(42, 39, 63),
+        .bracket_bg = RGB(64, 61, 82),
+        .bracket_fg = RGB(246, 193, 119),
+        .selection_bg = RGB(64, 61, 82),
+        .selection_fg = RGB(224, 222, 244),
+        .search_bg = RGB(246, 193, 119),
+        .search_fg = RGB(25, 23, 36),
+        .status_bg = RGB(31, 29, 46),
+        .status_fg = RGB(224, 222, 244),
+        .status_dim_fg = RGB(144, 140, 170),
+        .mode_normal_bg = RGB(235, 188, 186),
+        .mode_normal_fg = RGB(25, 23, 36),
+        .mode_insert_bg = RGB(156, 207, 216),
+        .mode_insert_fg = RGB(25, 23, 36),
+        .mode_visual_bg = RGB(196, 167, 231),
+        .mode_visual_fg = RGB(25, 23, 36),
+        .mode_command_bg = RGB(246, 193, 119),
+        .mode_command_fg = RGB(25, 23, 36),
+        .toast_bg = RGB(31, 29, 46),
+        .toast_fg = RGB(224, 222, 244),
+        .toast_border = RGB(235, 188, 186),
+        .toast_err_fg = RGB(235, 111, 146),
+        .toast_err_border = RGB(235, 111, 146),
+        .syn_keyword = RGB(49, 116, 143),
+        .syn_type = RGB(156, 207, 216),
+        .syn_string = RGB(246, 193, 119),
+        .syn_comment = RGB(110, 106, 134),
+        .syn_number = RGB(235, 188, 186),
+        .syn_func = RGB(235, 111, 146),
+        .syn_preproc = RGB(196, 167, 231),
+        .syn_operator = RGB(144, 140, 170),
     },
 };
 
@@ -233,7 +334,6 @@ int theme_find(const char *name) {
 }
 
 uint8_t theme_rgb_to_256(Color c) {
-    /* Map RGB to nearest xterm 6x6x6 cube (16..231) or grayscale ramp (232..255). */
     static const uint8_t cube[6] = { 0, 95, 135, 175, 215, 255 };
     int r = c.r;
     int g = c.g;
@@ -270,4 +370,174 @@ uint8_t theme_rgb_to_256(Color c) {
     }
 
     return (uint8_t)best_idx;
+}
+
+/* ---------------- style.conf persistence ---------------- */
+
+static void ensure_parent_dirs(const char *path) {
+    char tmp[512];
+    size_t n = strlen(path);
+    if (n == 0 || n >= sizeof(tmp)) return;
+    memcpy(tmp, path, n + 1);
+    for (size_t i = 1; i < n; i++) {
+        if (tmp[i] == '/'
+#ifdef _WIN32
+            || tmp[i] == '\\'
+#endif
+        ) {
+            char saved = tmp[i];
+            tmp[i] = '\0';
+#ifdef _WIN32
+            (void)_mkdir(tmp);
+#else
+            (void)mkdir(tmp, 0755);
+#endif
+            tmp[i] = saved;
+        }
+    }
+}
+
+int style_conf_default_path(char *out, size_t cap) {
+    if (!out || cap < 32) return -1;
+#ifdef _WIN32
+    const char *base = getenv("APPDATA");
+    if (!base || !base[0]) base = getenv("USERPROFILE");
+    if (!base || !base[0]) return -1;
+    int n = snprintf(out, cap, "%s\\ipp\\style.conf", base);
+#else
+    const char *xdg = getenv("XDG_CONFIG_HOME");
+    int n = -1;
+    if (xdg && xdg[0]) {
+        n = snprintf(out, cap, "%s/ipp/style.conf", xdg);
+    } else {
+        const char *home = getenv("HOME");
+        if (!home || !home[0]) return -1;
+        n = snprintf(out, cap, "%s/.config/ipp/style.conf", home);
+    }
+#endif
+    if (n < 0 || (size_t)n >= cap) return -1;
+    return 0;
+}
+
+static int parse_bool(const char *val) {
+    return (strcmp(val, "1") == 0 || strcmp(val, "true") == 0 ||
+            strcmp(val, "on") == 0 || strcmp(val, "yes") == 0);
+}
+
+int style_conf_load(const char *path, StyleConfig *cfg) {
+    if (!path || !path[0] || !cfg) return -1;
+    FILE *fp = fopen(path, "r");
+    if (!fp) return -1;
+
+    char line[256];
+    while (fgets(line, sizeof(line), fp)) {
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r' ||
+                           line[len - 1] == ' ' || line[len - 1] == '\t')) {
+            line[--len] = '\0';
+        }
+        char *p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '\0' || *p == '#') continue;
+
+        char *eq = strchr(p, '=');
+        if (!eq) continue;
+        *eq = '\0';
+        char *key = p;
+        char *k_end = eq;
+        while (k_end > key && (k_end[-1] == ' ' || k_end[-1] == '\t')) *--k_end = '\0';
+        char *val = eq + 1;
+        while (*val == ' ' || *val == '\t') val++;
+
+        if (strcmp(key, "theme") == 0) {
+            int idx = theme_find(val);
+            if (idx >= 0) cfg->theme_idx = idx;
+        } else if (strcmp(key, "transparent") == 0) {
+            cfg->transparent = parse_bool(val);
+        } else if (strcmp(key, "rnu") == 0) {
+            cfg->show_rnu = parse_bool(val);
+        } else if (strcmp(key, "cursorline") == 0) {
+            cfg->show_cursorline = parse_bool(val);
+        } else if (strcmp(key, "indentguides") == 0) {
+            cfg->show_indentguides = parse_bool(val);
+        } else if (strcmp(key, "tilde") == 0) {
+            cfg->show_tilde = parse_bool(val);
+        }
+    }
+    fclose(fp);
+    return 0;
+}
+
+int style_conf_save(const char *path, const StyleConfig *cfg) {
+    if (!path || !path[0] || !cfg) return -1;
+    ensure_parent_dirs(path);
+
+    char content[256];
+    int n = snprintf(content, sizeof(content),
+                     "theme=%s\n"
+                     "transparent=%d\n"
+                     "rnu=%d\n"
+                     "cursorline=%d\n"
+                     "indentguides=%d\n"
+                     "tilde=%d\n",
+                     theme_get(cfg->theme_idx)->name,
+                     cfg->transparent ? 1 : 0,
+                     cfg->show_rnu ? 1 : 0,
+                     cfg->show_cursorline ? 1 : 0,
+                     cfg->show_indentguides ? 1 : 0,
+                     cfg->show_tilde ? 1 : 0);
+    if (n <= 0 || (size_t)n >= sizeof(content)) return -1;
+
+    char tmp[600];
+    int tn = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    if (tn <= 0 || (size_t)tn >= sizeof(tmp)) return -1;
+
+#ifdef _WIN32
+    int fd = _open(tmp, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, 0600);
+    if (fd < 0) return -1;
+    if (_write(fd, content, (unsigned int)n) != n || _commit(fd) != 0) {
+        _close(fd);
+        (void)remove(tmp);
+        return -1;
+    }
+    _close(fd);
+    if (!MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        (void)remove(tmp);
+        return -1;
+    }
+    return 0;
+#else
+    char tmpl[600];
+    tn = snprintf(tmpl, sizeof(tmpl), "%s.XXXXXX", path);
+    if (tn <= 0 || (size_t)tn >= sizeof(tmpl)) return -1;
+    int fd = mkstemp(tmpl);
+    if (fd < 0) return -1;
+
+    size_t sent = 0;
+    while (sent < (size_t)n) {
+        ssize_t w = write(fd, content + sent, (size_t)n - sent);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            close(fd);
+            (void)unlink(tmpl);
+            return -1;
+        }
+        if (w == 0) {
+            close(fd);
+            (void)unlink(tmpl);
+            return -1;
+        }
+        sent += (size_t)w;
+    }
+    if (fsync(fd) != 0 || close(fd) != 0) {
+        (void)unlink(tmpl);
+        return -1;
+    }
+    if (rename(tmpl, path) != 0) {
+        (void)unlink(tmpl);
+        return -1;
+    }
+    (void)tmp;
+    return 0;
+#endif
 }

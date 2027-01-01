@@ -1,6 +1,7 @@
 #ifndef IPP_THEME_H
 #define IPP_THEME_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 typedef struct {
@@ -51,9 +52,22 @@ typedef struct {
     Color syn_operator;
 } Theme;
 
+typedef struct {
+    int theme_idx;
+    int transparent;
+    int show_rnu;
+    int show_cursorline;
+    int show_indentguides;
+    int show_tilde;
+} StyleConfig;
+
 int theme_count(void);
 const Theme *theme_get(int index);
 int theme_find(const char *name);
 uint8_t theme_rgb_to_256(Color c);
+
+int style_conf_default_path(char *out, size_t cap);
+int style_conf_load(const char *path, StyleConfig *cfg);
+int style_conf_save(const char *path, const StyleConfig *cfg);
 
 #endif

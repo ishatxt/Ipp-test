@@ -740,6 +740,158 @@ static void test_hardening_edge_cases(void) {
     editor_free(&ed);
 }
 
+static void test_multicursor_and_utf8(void) {
+    Editor ed;
+    ASSERT_TRUE(editor_init(&ed) == 0, "editor_init");
+
+    /* Load 3 lines containing 4 occurrences of "foo" (two on line 0!) */
+    send_key(&ed, KEY_CHAR, 'i');
+    send_key(&ed, KEY_PASTE_BEGIN, 0);
+    send_str(&ed, "foo bar foo\nalpha foo\nfoo omega");
+    send_key(&ed, KEY_PASTE_END, 0);
+    send_key(&ed, KEY_ESC, 0);
+
+    /* Move to (0,0) and press Ctrl+D 3 times to spawn 4 cursors */
+    send_str(&ed, "gg0");
+    send_key(&ed, KEY_CTRL_D, 0);
+    ASSERT_EQ_SIZE(ed.mc.count, 2, "Ctrl+D spawns 2nd cursor on same line");
+    send_key(&ed, KEY_CTRL_D, 0);
+    ASSERT_EQ_SIZE(ed.mc.count, 3, "Ctrl+D spawns 3rd cursor");
+    send_key(&ed, KEY_CTRL_D, 0);
+    ASSERT_EQ_SIZE(ed.mc.count, 4, "Ctrl+D spawns 4th cursor");
+
+    /* Verify rendered frame displays MULTI x4 badge */
+    Renderer r;
+    ASSERT_TRUE(render_init(&r, 24, 80, COLOR_MODE_TRUECOLOR) == 0, "render_init");
+    size_t fb = render_build_frame(&r, &ed, term_now_ns());
+    ASSERT_TRUE(fb > 0, "multicursor frame built");
+    r.frame_arena[fb] = '\0';
+    ASSERT_TRUE(strstr(r.frame_arena, "MULTI") != NULL, "statusline shows MULTI badge");
+    ASSERT_TRUE(strstr(r.frame_arena, "\xC3\x97" "4") != NULL, "statusline shows x4 count");
+    render_free(&r);
+
+    /* Insert multi-byte UTF-8 prefix across ALL 4 cursors simultaneously, backspace one, then type ASCII */
+    send_key(&ed, KEY_CHAR, 'i');
+    send_key(&ed, KEY_CHAR, 0x00E9); /* é (2 bytes) */
+    send_key(&ed, KEY_CHAR, 'X');
+    send_key(&ed, KEY_BACKSPACE, 0);
+    send_key(&ed, KEY_CHAR, '!');
+    send_key(&ed, KEY_ESC, 0);
+
+    ASSERT_EQ_SIZE(ed.mc.count, 1, "Esc collapses back to primary cursor");
+    ASSERT_EQ_SIZE(ed.mode, MODE_NORMAL, "Esc returns to NORMAL mode");
+    ASSERT_STREQ(buf_line_cstr(&ed.buf, 0, NULL), "\xC3\xA9!foo bar \xC3\xA9!foo", "line 0 both same-line cursors edited");
+    ASSERT_STREQ(buf_line_cstr(&ed.buf, 1, NULL), "alpha \xC3\xA9!foo", "line 1 cursor edited");
+    ASSERT_STREQ(buf_line_cstr(&ed.buf, 2, NULL), "\xC3\xA9!foo omega", "line 2 cursor edited");
+
+    /* Single atomic undo reverts ALL 4 cursors in ONE step! */
+    send_key(&ed, KEY_CHAR, 'u');
+    ASSERT_STREQ(buf_line_cstr(&ed.buf, 0, NULL), "foo bar foo", "single undo reverted line 0");
+    ASSERT_STREQ(buf_line_cstr(&ed.buf, 1, NULL), "alpha foo", "single undo reverted line 1");
+    ASSERT_STREQ(buf_line_cstr(&ed.buf, 2, NULL), "foo omega", "single undo reverted line 2");
+
+    /* Alt+Down vertical multicursor spawn + dedup on collision */
+    send_str(&ed, "gg0");
+    TermEvent alt_dn;
+    memset(&alt_dn, 0, sizeof(alt_dn));
+    alt_dn.type = KEY_ARROW_DOWN;
+    alt_dn.alt = 1;
+    editor_handle_event(&ed, &alt_dn);
+    editor_handle_event(&ed, &alt_dn);
+    ASSERT_EQ_SIZE(ed.mc.count, 3, "Alt+Down added cursors on 3 lines");
+    send_key(&ed, KEY_CHAR, 'x'); /* deletes first char on all 3 lines */
+    ASSERT_STREQ(buf_line_cstr(&ed.buf, 0, NULL), "oo bar foo", "x deleted line 0");
+    ASSERT_STREQ(buf_line_cstr(&ed.buf, 1, NULL), "lpha foo", "x deleted line 1");
+    ASSERT_STREQ(buf_line_cstr(&ed.buf, 2, NULL), "oo omega", "x deleted line 2");
+    send_key(&ed, KEY_CHAR, 'u');
+    ASSERT_STREQ(buf_line_cstr(&ed.buf, 0, NULL), "foo bar foo", "atomic undo reverted multicursor x");
+    ASSERT_STREQ(buf_line_cstr(&ed.buf, 1, NULL), "alpha foo", "atomic undo reverted line 1 x");
+
+    /* Alt+Left-Click toggle adds and removes secondary cursor */
+    int gw = editor_gutter_width(&ed);
+    TermEvent click;
+    memset(&click, 0, sizeof(click));
+    click.type = KEY_MOUSE;
+    click.mouse_action = MOUSE_PRESS;
+    click.mouse_btn = 0;
+    click.alt = 1;
+    click.mouse_row = 2;
+    click.mouse_col = gw + 4;
+    editor_handle_event(&ed, &click);
+    ASSERT_EQ_SIZE(ed.mc.count, 2, "Alt+Click added secondary cursor");
+    editor_handle_event(&ed, &click);
+    ASSERT_EQ_SIZE(ed.mc.count, 1, "Alt+Click again toggled secondary cursor off");
+
+    /* Collision dedup: two cursors on row 0 moving '0' merge to 1 */
+    send_str(&ed, "gg0");
+    click.mouse_row = 0;
+    click.mouse_col = gw + 5;
+    editor_handle_event(&ed, &click);
+    ASSERT_EQ_SIZE(ed.mc.count, 2, "Alt+Click added same-line cursor");
+    send_key(&ed, KEY_CHAR, '0');
+    ASSERT_EQ_SIZE(ed.mc.count, 1, "overlapping cursors merged on 0 motion");
+
+    editor_free(&ed);
+}
+
+static void test_themes_style_conf_and_replace(void) {
+    static const char *EXPECTED_THEMES[] = {
+        "neon", "obsidian-mint", "tokyo-night", "catppuccin-mocha",
+        "gruvbox-dark", "nord", "rose-pine"
+    };
+    ASSERT_EQ_SIZE(theme_count(), 7, "7 curated themes registered");
+    for (int i = 0; i < 7; i++) {
+        int idx = theme_find(EXPECTED_THEMES[i]);
+        ASSERT_TRUE(idx >= 0, "expected theme found");
+        ASSERT_TRUE(theme_rgb_to_256(theme_get(idx)->mode_normal_bg) >= 16, "256-color fallback valid");
+    }
+
+    char conf_path[128];
+    snprintf(conf_path, sizeof(conf_path), "/tmp/ipp_test_style_%d.conf", (int)getpid());
+    (void)remove(conf_path);
+
+    Editor ed;
+    ASSERT_TRUE(editor_init(&ed) == 0, "editor_init");
+    ASSERT_TRUE(editor_load_style(&ed, conf_path) != 0, "missing style.conf handled gracefully");
+
+    ASSERT_TRUE(editor_exec_command(&ed, ":theme rose-pine") == 0, ":theme rose-pine");
+    ASSERT_TRUE(editor_exec_command(&ed, ":set transparent") == 0, ":set transparent");
+    ASSERT_TRUE(editor_exec_command(&ed, ":set nornu") == 0, ":set nornu");
+    ASSERT_TRUE(editor_exec_command(&ed, ":set nocursorline") == 0, ":set nocursorline");
+    ASSERT_TRUE(editor_exec_command(&ed, ":set noindentguides") == 0, ":set noindentguides");
+    ASSERT_TRUE(editor_exec_command(&ed, ":set notilde") == 0, ":set notilde");
+    editor_free(&ed);
+
+    /* Reload into a fresh Editor and verify every setting round-tripped! */
+    Editor ed2;
+    ASSERT_TRUE(editor_init(&ed2) == 0, "editor_init 2");
+    ASSERT_TRUE(editor_load_style(&ed2, conf_path) == 0, "style.conf reloaded");
+    ASSERT_STREQ(theme_get(ed2.theme_idx)->name, "rose-pine", "theme persisted");
+    ASSERT_EQ_SIZE(ed2.transparent, 1, "transparent persisted");
+    ASSERT_EQ_SIZE(ed2.show_rnu, 0, "rnu persisted");
+    ASSERT_EQ_SIZE(ed2.show_cursorline, 0, "cursorline persisted");
+    ASSERT_EQ_SIZE(ed2.show_indentguides, 0, "indentguides persisted");
+    ASSERT_EQ_SIZE(ed2.show_tilde, 0, "tilde persisted");
+
+    /* Replace mode (R) overwrites characters and uses DECSCUSR underline (4 q) */
+    send_key(&ed2, KEY_CHAR, 'i');
+    send_str(&ed2, "abcdef");
+    send_key(&ed2, KEY_ESC, 0);
+    send_str(&ed2, "0RXY");
+    Renderer r;
+    ASSERT_TRUE(render_init(&r, 24, 80, COLOR_MODE_TRUECOLOR) == 0, "render_init");
+    size_t fb = render_build_frame(&r, &ed2, term_now_ns());
+    r.frame_arena[fb] = '\0';
+    ASSERT_TRUE(strstr(r.frame_arena, "\x1b[4 q") != NULL, "replace mode emits underline cursor");
+    ASSERT_TRUE(strstr(r.frame_arena, "REPLACE") != NULL, "replace mode status pill");
+    render_free(&r);
+    send_key(&ed2, KEY_ESC, 0);
+    ASSERT_STREQ(buf_line_cstr(&ed2.buf, 0, NULL), "XYcdef", "replace mode overwrote text");
+
+    editor_free(&ed2);
+    (void)remove(conf_path);
+}
+
 int main(void) {
     printf("Running I++ (ipp) unit tests...\n");
     RUN_TEST(test_utf8_safety);
@@ -753,6 +905,8 @@ int main(void) {
     RUN_TEST(test_dot_repeat_and_registers);
     RUN_TEST(test_substitute_search_and_theme_picker);
     RUN_TEST(test_hardening_edge_cases);
+    RUN_TEST(test_multicursor_and_utf8);
+    RUN_TEST(test_themes_style_conf_and_replace);
     printf("Results: %d passed, %d failed\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;
 }

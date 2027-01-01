@@ -100,6 +100,82 @@ int editor_toast_active(const Editor *ed, uint64_t now_ns) {
     return ed->toast_msg[0] != '\0' && now_ns < ed->toast_expire_ns;
 }
 
+static void mc_sync_from_primary(Editor *ed) {
+    if (ed->mc.count <= 0) {
+        mc_reset(&ed->mc, ed->cursor_row, ed->cursor_col, ed->preferred_col);
+        return;
+    }
+    if (ed->mc.primary_idx < 0 || ed->mc.primary_idx >= ed->mc.count) {
+        ed->mc.primary_idx = 0;
+    }
+    ed->mc.items[ed->mc.primary_idx].row = ed->cursor_row;
+    ed->mc.items[ed->mc.primary_idx].col = ed->cursor_col;
+    ed->mc.items[ed->mc.primary_idx].preferred_col = ed->preferred_col;
+}
+
+static void mc_sync_to_primary(Editor *ed) {
+    if (ed->mc.count <= 0) {
+        mc_reset(&ed->mc, ed->cursor_row, ed->cursor_col, ed->preferred_col);
+        return;
+    }
+    if (ed->mc.primary_idx < 0 || ed->mc.primary_idx >= ed->mc.count) {
+        ed->mc.primary_idx = 0;
+    }
+    ed->cursor_row = ed->mc.items[ed->mc.primary_idx].row;
+    ed->cursor_col = ed->mc.items[ed->mc.primary_idx].col;
+    ed->preferred_col = ed->mc.items[ed->mc.primary_idx].preferred_col;
+}
+
+static void mc_collapse(Editor *ed) {
+    mc_reset(&ed->mc, ed->cursor_row, ed->cursor_col, ed->preferred_col);
+}
+
+int editor_load_style(Editor *ed, const char *path) {
+    char def_path[512];
+    const char *target = path;
+    if (!target || !target[0]) {
+        if (style_conf_default_path(def_path, sizeof(def_path)) != 0) return -1;
+        target = def_path;
+    }
+    copy_bounded(ed->style_conf_path, sizeof(ed->style_conf_path), target);
+    StyleConfig cfg;
+    cfg.theme_idx = ed->theme_idx;
+    cfg.transparent = ed->transparent;
+    cfg.show_rnu = ed->show_rnu;
+    cfg.show_cursorline = ed->show_cursorline;
+    cfg.show_indentguides = ed->show_indentguides;
+    cfg.show_tilde = ed->show_tilde;
+    if (style_conf_load(target, &cfg) != 0) {
+        return -1;
+    }
+    ed->theme_idx = cfg.theme_idx;
+    ed->transparent = cfg.transparent;
+    ed->show_rnu = cfg.show_rnu;
+    ed->show_cursorline = cfg.show_cursorline;
+    ed->show_indentguides = cfg.show_indentguides;
+    ed->show_tilde = cfg.show_tilde;
+    return 0;
+}
+
+int editor_save_style(Editor *ed, const char *path) {
+    const char *target = (path && path[0]) ? path : ed->style_conf_path;
+    if (!target || !target[0]) return 0;
+    StyleConfig cfg;
+    cfg.theme_idx = ed->theme_idx;
+    cfg.transparent = ed->transparent;
+    cfg.show_rnu = ed->show_rnu;
+    cfg.show_cursorline = ed->show_cursorline;
+    cfg.show_indentguides = ed->show_indentguides;
+    cfg.show_tilde = ed->show_tilde;
+    return style_conf_save(target, &cfg);
+}
+
+static void maybe_save_style(Editor *ed) {
+    if (ed->style_conf_path[0]) {
+        (void)editor_save_style(ed, ed->style_conf_path);
+    }
+}
+
 /* ---------------- Pane state management ---------------- */
 
 static PaneState *find_pane_state(Editor *ed, int pane_id) {
@@ -236,6 +312,7 @@ static void do_focus_pane(Editor *ed, int target_id) {
     editor_save_active_pane(ed);
     ed->layout.active_pane = target_id;
     editor_load_active_pane(ed);
+    mc_collapse(ed);
     editor_sync_layout(ed, ed->term_rows, ed->term_cols);
     editor_update_bracket_match(ed);
 }
@@ -449,6 +526,9 @@ int editor_init(Editor *ed) {
     alloc_pane_state(ed, 0);
     ed->mode = MODE_NORMAL;
     ed->show_rnu = 1;
+    ed->show_cursorline = 1;
+    ed->show_indentguides = 1;
+    ed->show_tilde = 1;
     ed->theme_idx = 0;
     ed->transparent = 0;
     ed->tab_width = 4;
@@ -460,6 +540,7 @@ int editor_init(Editor *ed) {
     ed->drag_divider_node = -1;
     ed->cmd_hist_pos = -1;
     ed->search_dir = 1;
+    mc_reset(&ed->mc, 0, 0, 0);
     editor_sync_layout(ed, ed->term_rows, ed->term_cols);
     return 0;
 }
@@ -505,6 +586,7 @@ int editor_open_file(Editor *ed, const char *path, size_t target_line) {
     }
     editor_clamp_cursor(ed);
     update_preferred_col(ed);
+    mc_collapse(ed);
     editor_update_bracket_match(ed);
     editor_save_active_pane(ed);
     clamp_all_panes(ed);
@@ -1163,17 +1245,21 @@ static void save_file_action(Editor *ed, const char *path) {
         editor_set_status(ed, "E32: No file name", 1);
         return;
     }
+    uint64_t t0 = term_now_ns();
     if (buf_save(&ed->buf, target, err, sizeof(err)) != 0) {
         editor_show_toast(ed, err[0] ? err : "Save failed", 1, 2600);
         editor_set_status(ed, err[0] ? err : "Save failed", 1);
         return;
     }
+    double save_ms = (double)(term_now_ns() - t0) / 1000000.0;
     ed->lang = syntax_detect(ed->buf.path);
     const char *base = strrchr(ed->buf.path, '/');
     base = base ? (base + 1) : ed->buf.path;
+    char toast[128];
+    snprintf(toast, sizeof(toast), "\xE2\x9C\x93 Written (%.1fms)", save_ms);
     char msg[128];
-    snprintf(msg, sizeof(msg), "Saved %.80s (%zuL)", base, ed->buf.line_count);
-    editor_show_toast(ed, msg, 0, 2200);
+    snprintf(msg, sizeof(msg), "Saved %.80s (%zuL, %.1fms)", base, ed->buf.line_count, save_ms);
+    editor_show_toast(ed, toast, 0, 2200);
     editor_set_status(ed, msg, 0);
 }
 
@@ -1330,22 +1416,48 @@ int editor_exec_command(Editor *ed, const char *cmdline) {
     }
     if (strcmp(cmd, "set") == 0) {
         if (strcmp(arg, "rnu") == 0 || strcmp(arg, "relativenumber") == 0) {
-            ed->show_rnu = 1; editor_set_status(ed, "relativenumber on", 0); return 0;
+            ed->show_rnu = 1; maybe_save_style(ed);
+            editor_set_status(ed, "relativenumber on", 0); return 0;
         }
         if (strcmp(arg, "nornu") == 0 || strcmp(arg, "norelativenumber") == 0) {
-            ed->show_rnu = 0; editor_set_status(ed, "relativenumber off", 0); return 0;
+            ed->show_rnu = 0; maybe_save_style(ed);
+            editor_set_status(ed, "relativenumber off", 0); return 0;
         }
         if (strcmp(arg, "transparent") == 0) {
-            ed->transparent = 1;
+            ed->transparent = 1; maybe_save_style(ed);
             editor_set_status(ed, "transparent background on", 0);
             editor_show_toast(ed, "Transparent bg: ON", 0, 1600);
             return 0;
         }
         if (strcmp(arg, "notransparent") == 0) {
-            ed->transparent = 0;
+            ed->transparent = 0; maybe_save_style(ed);
             editor_set_status(ed, "transparent background off", 0);
             editor_show_toast(ed, "Transparent bg: OFF", 0, 1600);
             return 0;
+        }
+        if (strcmp(arg, "cursorline") == 0) {
+            ed->show_cursorline = 1; maybe_save_style(ed);
+            editor_set_status(ed, "cursorline on", 0); return 0;
+        }
+        if (strcmp(arg, "nocursorline") == 0) {
+            ed->show_cursorline = 0; maybe_save_style(ed);
+            editor_set_status(ed, "cursorline off", 0); return 0;
+        }
+        if (strcmp(arg, "indentguides") == 0) {
+            ed->show_indentguides = 1; maybe_save_style(ed);
+            editor_set_status(ed, "indentguides on", 0); return 0;
+        }
+        if (strcmp(arg, "noindentguides") == 0) {
+            ed->show_indentguides = 0; maybe_save_style(ed);
+            editor_set_status(ed, "indentguides off", 0); return 0;
+        }
+        if (strcmp(arg, "tilde") == 0) {
+            ed->show_tilde = 1; maybe_save_style(ed);
+            editor_set_status(ed, "tilde on", 0); return 0;
+        }
+        if (strcmp(arg, "notilde") == 0) {
+            ed->show_tilde = 0; maybe_save_style(ed);
+            editor_set_status(ed, "tilde off", 0); return 0;
         }
         char msg[160];
         snprintf(msg, sizeof(msg), "Unknown option: %.120s", arg);
@@ -1361,6 +1473,7 @@ int editor_exec_command(Editor *ed, const char *cmdline) {
         }
         if (strcmp(arg, "transparent") == 0) {
             ed->transparent = !ed->transparent;
+            maybe_save_style(ed);
             editor_show_toast(ed, ed->transparent ? "Transparent bg: ON" : "Transparent bg: OFF", 0, 1800);
             return 0;
         }
@@ -1373,6 +1486,7 @@ int editor_exec_command(Editor *ed, const char *cmdline) {
             return -1;
         }
         ed->theme_idx = idx;
+        maybe_save_style(ed);
         char msg[128];
         snprintf(msg, sizeof(msg), "Theme: %s", theme_get(idx)->name);
         editor_show_toast(ed, msg, 0, 1800);
@@ -1452,6 +1566,7 @@ static void handle_theme_picker_key(Editor *ed, const TermEvent *ev) {
     if (ev->type == KEY_ENTER) {
         ed->theme_idx = ed->theme_picker_idx;
         ed->theme_picker_open = 0;
+        maybe_save_style(ed);
         char msg[128];
         snprintf(msg, sizeof(msg), "Theme: %s", theme_get(ed->theme_idx)->name);
         editor_show_toast(ed, msg, 0, 1800);
@@ -1483,8 +1598,10 @@ static void enter_insert(Editor *ed) {
 }
 
 static void exit_insert(Editor *ed) {
+    int was_multi = mc_is_active(&ed->mc);
     buf_undo_end_group(&ed->buf, ed->cursor_row, ed->cursor_col);
-    dot_commit(ed);
+    if (!was_multi) dot_commit(ed);
+    else dot_abort(ed);
     ed->mode = MODE_NORMAL;
     if (ed->cursor_col > 0) {
         size_t len = 0;
@@ -1494,6 +1611,218 @@ static void exit_insert(Editor *ed) {
     clamp_all_panes(ed);
     editor_clamp_cursor(ed);
     update_preferred_col(ed);
+    mc_collapse(ed);
+}
+
+static void mc_apply_insert_bytes(Editor *ed, const char *bytes, size_t blen) {
+    int order[MC_MAX_CURSORS];
+    mc_order_desc(&ed->mc, order);
+    int n = ed->mc.count;
+    for (int k = 0; k < n; k++) {
+        int idx = order[k];
+        CursorEntry *ce = &ed->mc.items[idx];
+        buf_insert_bytes(&ed->buf, ce->row, ce->col, bytes, blen, ce->row, ce->col);
+        size_t ins_r = ce->row, ins_c = ce->col;
+        ce->col += blen;
+        mc_adjust_insert(&ed->mc, ins_r, ins_c, blen, idx);
+        size_t llen = 0;
+        const char *s = buf_line_cstr(&ed->buf, ce->row, &llen);
+        ce->preferred_col = utf8_display_col(s, llen, ce->col, ed->tab_width);
+    }
+    mc_dedup_and_sort(&ed->mc, &ed->buf, 0);
+    mc_sync_to_primary(ed);
+    clamp_all_panes(ed);
+}
+
+static void mc_apply_enter(Editor *ed) {
+    int order[MC_MAX_CURSORS];
+    mc_order_desc(&ed->mc, order);
+    int n = ed->mc.count;
+    for (int k = 0; k < n; k++) {
+        int idx = order[k];
+        CursorEntry *ce = &ed->mc.items[idx];
+        size_t sr = ce->row, sc = ce->col;
+        buf_split_line(&ed->buf, sr, sc, sr, sc);
+        mc_adjust_split(&ed->mc, sr, sc, idx);
+        ce->row = sr + 1;
+        ce->col = 0;
+        ce->preferred_col = 0;
+    }
+    mc_dedup_and_sort(&ed->mc, &ed->buf, 0);
+    mc_sync_to_primary(ed);
+    clamp_all_panes(ed);
+}
+
+static void mc_apply_backspace(Editor *ed) {
+    int order[MC_MAX_CURSORS];
+    mc_order_desc(&ed->mc, order);
+    int n = ed->mc.count;
+    for (int k = 0; k < n; k++) {
+        int idx = order[k];
+        CursorEntry *ce = &ed->mc.items[idx];
+        if (ce->col > 0) {
+            size_t llen = 0;
+            const char *s = buf_line_cstr(&ed->buf, ce->row, &llen);
+            size_t prev = utf8_prev_char(s, ce->col);
+            size_t old_c = ce->col;
+            buf_delete_range(&ed->buf, ce->row, prev, old_c, ce->row, old_c);
+            ce->col = prev;
+            mc_adjust_delete(&ed->mc, ce->row, prev, old_c, idx);
+        } else if (ce->row > 0) {
+            size_t join_row = ce->row - 1;
+            size_t join_col = 0;
+            buf_join_next_line(&ed->buf, join_row, &join_col, ce->row, ce->col);
+            mc_adjust_join(&ed->mc, join_row, join_col, idx);
+            ce->row = join_row;
+            ce->col = join_col;
+        }
+        size_t llen = 0;
+        const char *s = buf_line_cstr(&ed->buf, ce->row, &llen);
+        ce->preferred_col = utf8_display_col(s, llen, ce->col, ed->tab_width);
+    }
+    mc_dedup_and_sort(&ed->mc, &ed->buf, 0);
+    mc_sync_to_primary(ed);
+    clamp_all_panes(ed);
+}
+
+static void mc_apply_delete(Editor *ed, int normal_mode) {
+    int order[MC_MAX_CURSORS];
+    mc_order_desc(&ed->mc, order);
+    int n = ed->mc.count;
+    for (int k = 0; k < n; k++) {
+        int idx = order[k];
+        CursorEntry *ce = &ed->mc.items[idx];
+        size_t llen = 0;
+        const char *s = buf_line_cstr(&ed->buf, ce->row, &llen);
+        if (ce->col < llen) {
+            size_t next = utf8_next_char(s, llen, ce->col);
+            buf_delete_range(&ed->buf, ce->row, ce->col, next, ce->row, ce->col);
+            mc_adjust_delete(&ed->mc, ce->row, ce->col, next, idx);
+        } else if (!normal_mode && ce->row + 1 < ed->buf.line_count) {
+            size_t join_col = 0;
+            buf_join_next_line(&ed->buf, ce->row, &join_col, ce->row, ce->col);
+            mc_adjust_join(&ed->mc, ce->row, join_col, idx);
+        }
+    }
+    mc_dedup_and_sort(&ed->mc, &ed->buf, normal_mode);
+    for (int i = 0; i < ed->mc.count; i++) {
+        size_t llen = 0;
+        const char *s = buf_line_cstr(&ed->buf, ed->mc.items[i].row, &llen);
+        ed->mc.items[i].preferred_col =
+            utf8_display_col(s, llen, ed->mc.items[i].col, ed->tab_width);
+    }
+    mc_sync_to_primary(ed);
+    clamp_all_panes(ed);
+}
+
+static void mc_apply_motion(Editor *ed, char m, int normal_clamp) {
+    for (int i = 0; i < ed->mc.count; i++) {
+        CursorEntry *ce = &ed->mc.items[i];
+        size_t llen = 0;
+        const char *s = buf_line_cstr(&ed->buf, ce->row, &llen);
+        switch (m) {
+            case 'h':
+                ce->col = utf8_prev_char(s, ce->col);
+                ce->preferred_col = utf8_display_col(s, llen, ce->col, ed->tab_width);
+                break;
+            case 'l': {
+                size_t next = utf8_next_char(s, llen, ce->col);
+                if (!normal_clamp || next < llen) ce->col = next;
+                ce->preferred_col = utf8_display_col(s, llen, ce->col, ed->tab_width);
+                break;
+            }
+            case 'j':
+                if (ce->row + 1 < ed->buf.line_count) {
+                    ce->row++;
+                    s = buf_line_cstr(&ed->buf, ce->row, &llen);
+                    ce->col = utf8_byte_for_display_col(s, llen, ce->preferred_col, ed->tab_width);
+                }
+                break;
+            case 'k':
+                if (ce->row > 0) {
+                    ce->row--;
+                    s = buf_line_cstr(&ed->buf, ce->row, &llen);
+                    ce->col = utf8_byte_for_display_col(s, llen, ce->preferred_col, ed->tab_width);
+                }
+                break;
+            case 'w':
+                motion_word_forward(&ed->buf, &ce->row, &ce->col);
+                s = buf_line_cstr(&ed->buf, ce->row, &llen);
+                ce->preferred_col = utf8_display_col(s, llen, ce->col, ed->tab_width);
+                break;
+            case 'b':
+                motion_word_back(&ed->buf, &ce->row, &ce->col);
+                s = buf_line_cstr(&ed->buf, ce->row, &llen);
+                ce->preferred_col = utf8_display_col(s, llen, ce->col, ed->tab_width);
+                break;
+            case 'e':
+                motion_word_end(&ed->buf, &ce->row, &ce->col);
+                s = buf_line_cstr(&ed->buf, ce->row, &llen);
+                ce->preferred_col = utf8_display_col(s, llen, ce->col, ed->tab_width);
+                break;
+            case '0':
+                ce->col = 0;
+                ce->preferred_col = 0;
+                break;
+            case '^':
+                ce->col = first_nonblank(&ed->buf, ce->row);
+                ce->preferred_col = utf8_display_col(s, llen, ce->col, ed->tab_width);
+                break;
+            case '$':
+                ce->col = (llen > 0 && normal_clamp) ? utf8_prev_char(s, llen) : llen;
+                ce->preferred_col = utf8_display_col(s, llen, ce->col, ed->tab_width);
+                break;
+            default:
+                break;
+        }
+    }
+    mc_dedup_and_sort(&ed->mc, &ed->buf, normal_clamp);
+    mc_sync_to_primary(ed);
+}
+
+static void handle_replace_key(Editor *ed, const TermEvent *ev) {
+    if (ev->type == KEY_ESC || ev->type == KEY_CTRL_C) {
+        buf_undo_end_group(&ed->buf, ed->cursor_row, ed->cursor_col);
+        ed->mode = MODE_NORMAL;
+        if (ed->cursor_col > 0) {
+            size_t len = 0;
+            const char *s = buf_line_cstr(&ed->buf, ed->cursor_row, &len);
+            ed->cursor_col = utf8_prev_char(s, ed->cursor_col);
+        }
+        editor_clamp_cursor(ed);
+        update_preferred_col(ed);
+        mc_collapse(ed);
+        return;
+    }
+    if (ev->type == KEY_ARROW_LEFT) {
+        size_t len = 0;
+        const char *s = buf_line_cstr(&ed->buf, ed->cursor_row, &len);
+        ed->cursor_col = utf8_prev_char(s, ed->cursor_col);
+        update_preferred_col(ed);
+        return;
+    }
+    if (ev->type == KEY_ARROW_RIGHT) {
+        size_t len = 0;
+        const char *s = buf_line_cstr(&ed->buf, ed->cursor_row, &len);
+        ed->cursor_col = utf8_next_char(s, len, ed->cursor_col);
+        update_preferred_col(ed);
+        return;
+    }
+    if (ev->type == KEY_CHAR && !ev->alt && ev->ch != '\r') {
+        char u[4];
+        size_t ul = utf8_encode(ev->ch, u);
+        size_t len = 0;
+        const char *s = buf_line_cstr(&ed->buf, ed->cursor_row, &len);
+        if (ed->cursor_col < len) {
+            size_t next = utf8_next_char(s, len, ed->cursor_col);
+            buf_delete_range(&ed->buf, ed->cursor_row, ed->cursor_col, next,
+                             ed->cursor_row, ed->cursor_col);
+        }
+        buf_insert_bytes(&ed->buf, ed->cursor_row, ed->cursor_col, u, ul,
+                         ed->cursor_row, ed->cursor_col);
+        ed->cursor_col += ul;
+        update_preferred_col(ed);
+    }
 }
 
 static void push_cmd_history(Editor *ed, const char *cmd) {
@@ -1641,7 +1970,7 @@ static void handle_command_key(Editor *ed, const TermEvent *ev) {
 }
 
 static void handle_insert_key(Editor *ed, const TermEvent *ev) {
-    dot_push(ed, ev);
+    if (!mc_is_active(&ed->mc)) dot_push(ed, ev);
 
     if (ev->type == KEY_ESC || ev->type == KEY_CTRL_C) {
         exit_insert(ed);
@@ -1651,6 +1980,24 @@ static void handle_insert_key(Editor *ed, const TermEvent *ev) {
         buf_undo_end_group(&ed->buf, ed->cursor_row, ed->cursor_col);
         save_file_action(ed, NULL);
         buf_undo_begin_group(&ed->buf, ed->cursor_row, ed->cursor_col);
+        return;
+    }
+    if (mc_is_active(&ed->mc)) {
+        if (ev->type == KEY_ENTER) { mc_apply_enter(ed); return; }
+        if (ev->type == KEY_BACKSPACE) { mc_apply_backspace(ed); return; }
+        if (ev->type == KEY_DELETE) { mc_apply_delete(ed, 0); return; }
+        if (ev->type == KEY_TAB) { mc_apply_insert_bytes(ed, "    ", (size_t)ed->tab_width <= 4 ? (size_t)ed->tab_width : 4); return; }
+        if (ev->type == KEY_ARROW_LEFT) { mc_apply_motion(ed, 'h', 0); return; }
+        if (ev->type == KEY_ARROW_RIGHT) { mc_apply_motion(ed, 'l', 0); return; }
+        if (ev->type == KEY_ARROW_UP) { mc_apply_motion(ed, 'k', 0); return; }
+        if (ev->type == KEY_ARROW_DOWN) { mc_apply_motion(ed, 'j', 0); return; }
+        if (ev->type == KEY_HOME) { mc_apply_motion(ed, '0', 0); return; }
+        if (ev->type == KEY_END) { mc_apply_motion(ed, '$', 0); return; }
+        if (ev->type == KEY_CHAR && !ev->alt && ev->ch != '\r') {
+            char u[4];
+            size_t ul = utf8_encode(ev->ch, u);
+            mc_apply_insert_bytes(ed, u, ul);
+        }
         return;
     }
     if (ev->type == KEY_ENTER) {
@@ -1868,6 +2215,22 @@ static void handle_mouse(Editor *ed, const TermEvent *ev) {
     const char *s = buf_line_cstr(&ed->buf, target_r, &llen);
     size_t target_c = utf8_byte_for_display_col(s, llen, target_dcol, ed->tab_width);
 
+    if (ev->mouse_action == MOUSE_PRESS && ev->mouse_btn == 0 && ev->alt) {
+        mc_sync_from_primary(ed);
+        int res = mc_toggle(&ed->mc, target_r, target_c, target_dcol);
+        mc_dedup_and_sort(&ed->mc, &ed->buf, ed->mode == MODE_NORMAL);
+        mc_sync_to_primary(ed);
+        if (res > 0) {
+            char msg[48];
+            snprintf(msg, sizeof(msg), "MULTI \xC3\x97%d", ed->mc.count);
+            editor_set_status(ed, msg, 0);
+        } else if (res < 0 && ed->mc.count == 1) {
+            editor_set_status(ed, "", 0);
+        }
+        editor_save_active_pane(ed);
+        return;
+    }
+
     if (ev->mouse_action == MOUSE_PRESS && ev->mouse_btn == 0) {
         uint64_t now = term_now_ns();
         int close_pos = (abs(ev->mouse_row - ed->last_click_row) == 0 &&
@@ -1894,6 +2257,7 @@ static void handle_mouse(Editor *ed, const TermEvent *ev) {
                 ed->cursor_col = utf8_prev_char(s, c1);
                 ed->mouse_dragging = 0;
                 update_preferred_col(ed);
+                mc_collapse(ed);
                 editor_save_active_pane(ed);
                 return;
             }
@@ -1906,6 +2270,7 @@ static void handle_mouse(Editor *ed, const TermEvent *ev) {
             ed->cursor_col = (llen > 0) ? utf8_prev_char(s, llen) : 0;
             ed->mouse_dragging = 0;
             update_preferred_col(ed);
+            mc_collapse(ed);
             editor_save_active_pane(ed);
             return;
         }
@@ -1918,6 +2283,7 @@ static void handle_mouse(Editor *ed, const TermEvent *ev) {
         if (ed->mode == MODE_VISUAL) ed->mode = MODE_NORMAL;
         editor_clamp_cursor(ed);
         update_preferred_col(ed);
+        mc_collapse(ed);
         editor_save_active_pane(ed);
     } else if (ev->mouse_action == MOUSE_DRAG && ed->mouse_dragging) {
         ed->cursor_row = target_r;
@@ -1974,7 +2340,22 @@ static void handle_normal_visual_key(Editor *ed, const TermEvent *ev) {
         ed->pending_reg = 0;
         ed->count = 0;
         dot_abort(ed);
+        mc_collapse(ed);
+        editor_set_status(ed, "", 0);
         if (ed->mode == MODE_VISUAL) ed->mode = MODE_NORMAL;
+        return;
+    }
+
+    /* Alt+Up / Alt+Down: add cursor directly above/below */
+    if (ev->alt && (ev->type == KEY_ARROW_UP || ev->type == KEY_ARROW_DOWN)) {
+        mc_sync_from_primary(ed);
+        int dir = (ev->type == KEY_ARROW_UP) ? -1 : 1;
+        if (mc_add_vertical(&ed->mc, &ed->buf, dir, ed->tab_width) > 0) {
+            mc_sync_to_primary(ed);
+            char msg[48];
+            snprintf(msg, sizeof(msg), "MULTI \xC3\x97%d", ed->mc.count);
+            editor_set_status(ed, msg, 0);
+        }
         return;
     }
 
@@ -2008,19 +2389,25 @@ static void handle_normal_visual_key(Editor *ed, const TermEvent *ev) {
             clamp_all_panes(ed);
             editor_clamp_cursor(ed);
             update_preferred_col(ed);
+            mc_collapse(ed);
             editor_set_status(ed, "Redone", 0);
         }
         ed->pending_op = 0; ed->count = 0;
         return;
     }
-    if (ev->type == KEY_CTRL_D) {
-        size_t step = (ed->viewport_rows > 2) ? (size_t)(ed->viewport_rows / 2) : 1;
-        ed->cursor_row += step;
-        editor_clamp_cursor(ed);
-        size_t len = 0;
-        const char *s = buf_line_cstr(&ed->buf, ed->cursor_row, &len);
-        ed->cursor_col = utf8_byte_for_display_col(s, len, ed->preferred_col, ed->tab_width);
-        editor_clamp_cursor(ed);
+    /* Ctrl+D / Ctrl+N: spawn multicursor at next matching word occurrence */
+    if (ev->type == KEY_CTRL_D || ev->type == KEY_CTRL_N) {
+        mc_sync_from_primary(ed);
+        if (ed->mode == MODE_VISUAL) ed->mode = MODE_NORMAL;
+        int added = mc_add_next_match(&ed->mc, &ed->buf, ed->tab_width);
+        mc_sync_to_primary(ed);
+        if (added > 0) {
+            char msg[64];
+            snprintf(msg, sizeof(msg), "MULTI \xC3\x97%d", ed->mc.count);
+            editor_set_status(ed, msg, 0);
+        } else if (ed->mc.match_len == 0) {
+            editor_set_status(ed, "No word under cursor", 0);
+        }
         return;
     }
     if (ev->type == KEY_CTRL_U) {
@@ -2030,18 +2417,21 @@ static void handle_normal_visual_key(Editor *ed, const TermEvent *ev) {
         const char *s = buf_line_cstr(&ed->buf, ed->cursor_row, &len);
         ed->cursor_col = utf8_byte_for_display_col(s, len, ed->preferred_col, ed->tab_width);
         editor_clamp_cursor(ed);
+        mc_collapse(ed);
         return;
     }
     if (ev->type == KEY_CTRL_F || ev->type == KEY_PAGE_DOWN) {
         size_t step = (ed->viewport_rows > 2) ? (size_t)(ed->viewport_rows - 2) : 1;
         ed->cursor_row += step;
         editor_clamp_cursor(ed);
+        mc_collapse(ed);
         return;
     }
     if (ev->type == KEY_PAGE_UP) {
         size_t step = (ed->viewport_rows > 2) ? (size_t)(ed->viewport_rows - 2) : 1;
         ed->cursor_row = (ed->cursor_row > step) ? (ed->cursor_row - step) : 0;
         editor_clamp_cursor(ed);
+        mc_collapse(ed);
         return;
     }
 
@@ -2054,6 +2444,54 @@ static void handle_normal_visual_key(Editor *ed, const TermEvent *ev) {
     else if (ev->type == KEY_END) ch = '$';
     else if (ev->type == KEY_CHAR && !ev->alt) ch = ev->ch;
     else return;
+
+    /* Multicursor normal-mode simultaneous actions */
+    if (mc_is_active(&ed->mc)) {
+        int handled = 1;
+        switch (ch) {
+            case 'h': case 'j': case 'k': case 'l':
+            case 'w': case 'b': case 'e':
+            case '0': case '^': case '$':
+                mc_apply_motion(ed, (char)ch, 1);
+                break;
+            case 'x':
+                buf_undo_begin_group(&ed->buf, ed->cursor_row, ed->cursor_col);
+                mc_apply_delete(ed, 1);
+                buf_undo_end_group(&ed->buf, ed->cursor_row, ed->cursor_col);
+                break;
+            case 'i':
+                enter_insert(ed);
+                break;
+            case 'a':
+                mc_apply_motion(ed, 'l', 0);
+                enter_insert(ed);
+                break;
+            case 'I':
+                mc_apply_motion(ed, '^', 0);
+                enter_insert(ed);
+                break;
+            case 'A':
+                mc_apply_motion(ed, '$', 0);
+                enter_insert(ed);
+                break;
+            case 'u': {
+                size_t r = ed->cursor_row, c = ed->cursor_col;
+                if (buf_undo(&ed->buf, &r, &c)) {
+                    ed->cursor_row = r; ed->cursor_col = c;
+                    clamp_all_panes(ed);
+                    editor_clamp_cursor(ed);
+                    update_preferred_col(ed);
+                    mc_collapse(ed);
+                    editor_set_status(ed, "Undone", 0);
+                }
+                break;
+            }
+            default:
+                handled = 0;
+                break;
+        }
+        if (handled) return;
+    }
 
     /* Register selector after '"' */
     if (ed->pending_reg_prefix) {
@@ -2366,6 +2804,13 @@ static void handle_normal_visual_key(Editor *ed, const TermEvent *ev) {
             ed->cursor_col = buf_line_len(&ed->buf, ed->cursor_row);
             enter_insert(ed);
             break;
+        case 'R':
+            buf_undo_begin_group(&ed->buf, ed->cursor_row, ed->cursor_col);
+            ed->mode = MODE_REPLACE;
+            ed->pending_op = 0;
+            ed->pending_textobj = 0;
+            ed->count = 0;
+            break;
         case 'o': {
             dot_begin(ed); dot_push(ed, ev);
             size_t len = 0;
@@ -2538,6 +2983,9 @@ int editor_handle_event(Editor *ed, const TermEvent *ev) {
         case MODE_INSERT:
             handle_insert_key(ed, ev);
             break;
+        case MODE_REPLACE:
+            handle_replace_key(ed, ev);
+            break;
         case MODE_NORMAL:
         case MODE_VISUAL:
             handle_normal_visual_key(ed, ev);
@@ -2545,6 +2993,11 @@ int editor_handle_event(Editor *ed, const TermEvent *ev) {
     }
 
     editor_clamp_cursor(ed);
+    if (ed->mc.count <= 1) {
+        mc_collapse(ed);
+    } else {
+        mc_sync_from_primary(ed);
+    }
     editor_update_bracket_match(ed);
     editor_save_active_pane(ed);
     return 1;

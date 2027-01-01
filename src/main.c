@@ -91,6 +91,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "ipp: failed to initialize editor\n");
         return 1;
     }
+    (void)editor_load_style(&ed, NULL);
 
     if (file_arg) {
         char path[1024];
@@ -114,9 +115,38 @@ int main(int argc, char **argv) {
         uint64_t now_ns = term_now_ns();
         size_t frame_bytes = render_build_frame(&renderer, &ed, now_ns);
         uint64_t boot_end_ns = term_now_ns();
-        double boot_ms = (double)(boot_end_ns - boot_start_ns) / 1000000.0;
-        printf("I++ (ipp) --bench: startup_to_frame1=%.3f ms | grid=%dx%d | frame1=%zu bytes | allocs_per_frame=0\n",
-               boot_ms, cols, rows, frame_bytes);
+        uint64_t boot_ns = boot_end_ns - boot_start_ns;
+        double boot_us = (double)boot_ns / 1000.0;
+        double boot_ms = (double)boot_ns / 1000000.0;
+
+        /* 1,000-frame dirty-cell render throughput (alternating cursor row). */
+        const int iters = 1000;
+        size_t orig_row = ed.cursor_row;
+        uint64_t t0 = term_now_ns();
+        for (int i = 0; i < iters; i++) {
+            if (ed.buf.line_count > 1) {
+                ed.cursor_row = (size_t)(i % (int)ed.buf.line_count);
+            }
+            (void)render_build_frame(&renderer, &ed, now_ns);
+        }
+        uint64_t t1 = term_now_ns();
+        ed.cursor_row = orig_row;
+        double us_per_frame = (double)(t1 - t0) / (1000.0 * (double)iters);
+
+        char l1[64], l2[64], l3[64], l4[64], l5[64];
+        snprintf(l1, sizeof(l1), "main() -> Frame 1 : %7.1f us  (%.3f ms)", boot_us, boot_ms);
+        snprintf(l2, sizeof(l2), "1,000-frame avg   : %7.1f us/frame", us_per_frame);
+        snprintf(l3, sizeof(l3), "Grid / Frame 1    : %3dx%-3d  (%zu bytes)", cols, rows, frame_bytes);
+        snprintf(l4, sizeof(l4), "Allocs per frame  : 0  (DEC ?2026h/?2026l)");
+        snprintf(l5, sizeof(l5), "Binary size check : make strip && ls -lh ipp");
+
+        printf("\xE2\x95\xAD\xE2\x94\x80 I++ (ipp) Benchmark \xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x95\xAE\n");
+        printf("\xE2\x94\x82 %-45s \xE2\x94\x82\n", l1);
+        printf("\xE2\x94\x82 %-45s \xE2\x94\x82\n", l2);
+        printf("\xE2\x94\x82 %-45s \xE2\x94\x82\n", l3);
+        printf("\xE2\x94\x82 %-45s \xE2\x94\x82\n", l4);
+        printf("\xE2\x94\x82 %-45s \xE2\x94\x82\n", l5);
+        printf("\xE2\x95\xB0\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x95\xAF\n");
         render_free(&renderer);
         editor_free(&ed);
         return 0;

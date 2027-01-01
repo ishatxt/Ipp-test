@@ -394,6 +394,7 @@ static int parse_sgr_mouse(TermEvent *ev) {
             ev->mouse_col = (col > 0) ? (col - 1) : 0;
             ev->mouse_row = (row > 0) ? (row - 1) : 0;
             ev->mouse_btn = btn & 3;
+            ev->alt = (btn & 8) ? 1 : 0;
             if (btn & 64) {
                 ev->mouse_action = ((btn & 1) == 0) ? MOUSE_WHEEL_UP : MOUSE_WHEEL_DOWN;
             } else if (ch == 'm') {
@@ -431,6 +432,15 @@ static int parse_csi_sequence(TermEvent *ev) {
         seq[len++] = (char)ch;
     }
     seq[len] = '\0';
+
+    /* Parse optional xterm modifier parameter (e.g. "1;3A" -> Alt+Up). */
+    const char *semi = strchr(seq, ';');
+    if (semi) {
+        int mod = atoi(semi + 1);
+        if (mod >= 2 && (((mod - 1) & 2) != 0 || ((mod - 1) & 8) != 0)) {
+            ev->alt = 1;
+        }
+    }
 
     unsigned char final = (unsigned char)seq[len - 1];
     if (final == '~') {

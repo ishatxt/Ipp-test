@@ -2,10 +2,10 @@ CC       ?= cc
 TARGET   := ipp
 TEST_BIN := test_ipp
 
-CORE_SRCS := src/term.c src/theme.c src/syntax.c src/buffer.c src/layout.c src/finder.c src/modal.c src/render.c
+CORE_SRCS := src/term.c src/theme.c src/syntax.c src/buffer.c src/cursor.c src/layout.c src/finder.c src/modal.c src/render.c
 APP_SRCS  := src/main.c $(CORE_SRCS)
 TEST_SRCS := tests/test_ipp.c $(CORE_SRCS)
-HDRS      := src/term.h src/theme.h src/syntax.h src/buffer.h src/layout.h src/finder.h src/modal.h src/render.h
+HDRS      := src/term.h src/theme.h src/syntax.h src/buffer.h src/cursor.h src/layout.h src/finder.h src/modal.h src/render.h
 
 BASE_CFLAGS := -std=c11 -O2 -ffunction-sections -fdata-sections -Wall -Wextra -Werror
 LDFLAGS     := -Wl,--gc-sections

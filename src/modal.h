@@ -2,6 +2,7 @@
 #define IPP_MODAL_H
 
 #include "buffer.h"
+#include "cursor.h"
 #include "finder.h"
 #include "layout.h"
 #include "syntax.h"
@@ -15,6 +16,7 @@
 typedef enum {
     MODE_NORMAL = 0,
     MODE_INSERT,
+    MODE_REPLACE,
     MODE_VISUAL,
     MODE_COMMAND
 } EditorMode;
@@ -129,11 +131,18 @@ typedef struct {
     int theme_picker_idx;
     int theme_picker_orig;
 
+    /* Native multicursor (fixed 64-slot array, zero heap churn) */
+    MultiCursor mc;
+
     /* View options */
     int show_rnu;
+    int show_cursorline;
+    int show_indentguides;
+    int show_tilde;
     int theme_idx;
     int transparent;
     int tab_width;
+    char style_conf_path[512];
     int term_rows;
     int term_cols;
     int viewport_rows;
@@ -167,5 +176,7 @@ int editor_gutter_width(const Editor *ed);
 void editor_visual_range(const Editor *ed, size_t *r0, size_t *c0, size_t *r1, size_t *c1);
 int editor_toast_active(const Editor *ed, uint64_t now_ns);
 int editor_consume_osc52(Editor *ed, const char **out_text, size_t *out_len);
+int editor_load_style(Editor *ed, const char *path);
+int editor_save_style(Editor *ed, const char *path);
 
 #endif
