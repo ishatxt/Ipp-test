@@ -1,0 +1,21 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ipp (pure C11)
+        run: make clean && make
+      - name: Run unit tests (ASan + UBSan + LSan)
+        run: LSAN_OPTIONS=detect_leaks=1 make test
+      - name: Strip binary & benchmark
+        run: |
+          make strip
+          ls -lh ipp
+          ./ipp --bench

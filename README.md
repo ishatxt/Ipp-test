@@ -1,115 +1,84 @@
-<h1 align="center">
-  <img src="https://raw.githubusercontent.com/neovim/neovim.github.io/master/static/logos/neovim-logo-300x87.png" alt="Neovim">
+# I++ (`ipp`)
 
-  <a href="https://neovim.io/doc/">Documentation</a> |
-  <a href="https://app.element.io/#/room/#neovim:matrix.org">Chat</a>
-</h1>
+A fast, minimal, Neovim-style modal terminal text editor written in **100% pure C11** with zero external dependencies (`libc` only).
 
-[![Coverity Scan analysis](https://scan.coverity.com/projects/2227/badge.svg)](https://scan.coverity.com/projects/2227)
-[![Packages](https://repology.org/badge/tiny-repos/neovim.svg)](https://repology.org/metapackage/neovim)
-[![Debian CI](https://badges.debian.net/badges/debian/testing/neovim/version.svg)](https://buildd.debian.org/neovim)
-[![Downloads](https://img.shields.io/github/downloads/neovim/neovim/total.svg?maxAge=2592001)](https://github.com/neovim/neovim/releases/)
+## Features
 
-Neovim is a project that seeks to aggressively refactor [Vim](https://www.vim.org/) in order to:
+- **Zero external dependencies:** Pure C11 with native OS APIs (`termios`, `poll`, `open`/`read`/`write`, `fsync`, `rename` on POSIX; `#ifdef _WIN32` Console VT guards on Windows).
+- **Zero per-frame allocations:** Pre-allocated double-buffered dirty-cell grid and flat `frame_arena`, flushed in a single `write()` syscall wrapped in DEC Synchronized Output (`\x1b[?2026h` ... `\x1b[?2026l`).
+- **Crash-proof atomic saves:** Same-directory temp file -> `fsync()` -> `rename()`, preserving original file permissions and `LF` vs `CRLF` line endings.
+- **UTF-8 & wide-char safe:** Multi-byte boundary clamping for cursor movement, backspace/delete, horizontal scrolling, and visual selection.
+- **Modal editing:** `NORMAL`, `INSERT`, `VISUAL`, and `COMMAND` (`:`, `/`, `?`) modes; motions/counts (`h/j/k/l`, `w/b/e`, `0/^/$`, `gg/G`, `%`, `5j`, `3dw`); operators & text objects (`dd`, `yy`, `p/P`, `x/X`, `o/O`, `i/I/a/A`, `u`, `Ctrl+R`, `ciw`/`diw`/`di"`/`da{`); `.` dot-repeat; `""`/`"+` registers with OSC 52 clipboard output; live incremental search with `:noh`; `:%s/old/new/g[c]`.
+- **Splits, mouse & floating modals:** Horizontal/vertical splits (`:sp`, `:vsp`, `Ctrl+W h/j/k/l/q/s/v`), full SGR 1006 mouse support, lazy-allocated `Ctrl+P` fuzzy file finder, and floating `:theme` live-preview picker.
+- **5 TrueColor themes (with 256-color fallback):** `obsidian-mint`, `tokyo-night`, `catppuccin-mocha`, `gruvbox-dark`, and `neon`, plus `:set transparent` for transparent terminal backgrounds.
 
-- Simplify maintenance and encourage [contributions](CONTRIBUTING.md)
-- Split the work between multiple developers
-- Enable [advanced UIs] without modifications to the core
-- Maximize [extensibility](https://neovim.io/doc/user/api-ui-events.html#api-ui-events)
+## Build & Run
 
-See the [Introduction](https://github.com/neovim/neovim/wiki/Introduction) wiki page and [Roadmap]
-for more information.
+### Linux (`x86_64` / `aarch64`) & Termux
 
-Features
---------
-
-- Modern [GUIs](https://github.com/neovim/neovim/wiki/Related-projects#gui)
-- [API access](https://github.com/neovim/neovim/wiki/Related-projects#api-clients)
-  from any language including C/C++, C#, Clojure, D, Elixir, Go, Haskell, Java/Kotlin,
-  JavaScript/Node.js, Julia, Lisp, Lua, Perl, Python, Racket, Ruby, Rust
-- Embedded, scriptable [terminal emulator](https://neovim.io/doc/user/terminal.html)
-- Asynchronous [job control](https://github.com/neovim/neovim/pull/2247)
-- [Shared data (shada)](https://github.com/neovim/neovim/pull/2506) among multiple editor instances
-- [XDG base directories](https://github.com/neovim/neovim/pull/3470) support
-- Compatible with most Vim plugins, including Ruby and Python plugins
-
-See [`:help nvim-features`][nvim-features] for the full list, and [`:help news`][nvim-news] for noteworthy changes in the latest version!
-
-Install from package
---------------------
-
-Pre-built packages for Windows, macOS, and Linux are found on the
-[Releases](https://github.com/neovim/neovim/releases/) page.
-
-[Managed packages] are in [Homebrew], [Debian], [Ubuntu], [Fedora], [Arch Linux], [Void Linux], [Gentoo], and more!
-
-Install from source
--------------------
-
-See [BUILD.md](./BUILD.md) and [supported platforms](https://neovim.io/doc/user/support.html#supported-platforms) for details.
-
-The build is CMake-based, but a Makefile is provided as a convenience.
-After installing the dependencies, run the following command.
 ```bash
-make CMAKE_BUILD_TYPE=RelWithDebInfo
-sudo make install
+make clean && make
+./ipp                # open empty buffer
+./ipp src/main.c     # open file
+./ipp src/main.c:10  # open file at line 10
+./ipp --bench        # measure startup to Frame 1
 ```
 
-To install to a non-default location:
+On `aarch64` (including Termux), `Makefile` automatically omits x86-64 tuning flags (`-march=x86-64 -mtune=generic`). `-ldl` is omitted on all platforms.
+
+### Strip & Size Check
+
 ```bash
-make CMAKE_BUILD_TYPE=RelWithDebInfo CMAKE_INSTALL_PREFIX=/full/path/
-make install
+make strip && ls -lh ipp
 ```
 
-CMake hints for inspecting the build:
+### Tests (ASan + UBSan + Leak Check)
 
-- `cmake --build build --target help` lists all build targets.
-- `build/CMakeCache.txt` (or `cmake -LAH build/`) contains the resolved values of all CMake variables.
-- `build/compile_commands.json` shows the full compiler invocations for each translation unit.
+```bash
+LSAN_OPTIONS=detect_leaks=1 make test
+```
 
-Transitioning from Vim
---------------------
+### Windows (`mingw-w64`)
 
-See [`:help nvim-from-vim`](https://neovim.io/doc/user/nvim.html#nvim-from-vim) for instructions.
+```bash
+make CC=x86_64-w64-mingw32-gcc
+```
 
-Project layout
---------------
+> Note: `#ifdef _WIN32` guards are maintained for Console VT, `FindFirstFileA`, `QueryPerformanceCounter`, and `MoveFileExA`. Primary runtime testing is performed on Linux `x86_64`.
 
-    ├─ cmake/           CMake utils
-    ├─ cmake.config/    CMake defines
-    ├─ cmake.deps/      subproject to fetch and build dependencies (optional)
-    ├─ runtime/         plugins and docs
-    ├─ src/nvim/        application source code (see src/nvim/README.md)
-    │  ├─ api/          API subsystem
-    │  ├─ eval/         Vimscript subsystem
-    │  ├─ event/        event-loop subsystem
-    │  ├─ generators/   code generation (pre-compilation)
-    │  ├─ lib/          generic data structures
-    │  ├─ lua/          Lua subsystem
-    │  ├─ msgpack_rpc/  RPC subsystem
-    │  ├─ os/           low-level platform code
-    │  └─ tui/          built-in UI
-    └─ test/            tests (see test/README.md)
+## Common Commands
 
-License
--------
+| Command / Key | Action |
+|---|---|
+| `:w`, `:q`, `:q!`, `:wq` | Save, quit, force quit, save & quit |
+| `:e <file>`, `:<line>` | Open file or jump to line |
+| `:sp`, `:vsp`, `Ctrl+W h/j/k/l/q` | Split panes, navigate, close |
+| `Ctrl+P` / `:find` | Fuzzy file finder |
+| `Ctrl+Q` | Quit (prompts if buffer has unsaved changes) |
+| `/`, `?`, `n`, `N`, `:noh` | Live incremental search & clear highlight |
+| `:%s/old/new/g[c]` | Search & replace (optional confirm) |
+| `:theme [name]` | Switch theme or open live-preview picker |
+| `:set rnu` / `:set nornu` | Toggle relative line numbers |
+| `:set transparent` / `:set notransparent` | Toggle transparent background |
 
-Neovim contributions since [b17d96][license-commit] are licensed under the
-Apache 2.0 license, except for contributions copied from Vim (identified by the
-`vim-patch` token). See [LICENSE.txt](./LICENSE.txt) for details.
+## Project Layout
 
-[license-commit]: https://github.com/neovim/neovim/commit/b17d9691a24099c9210289f16afb1a498a89d803
-[nvim-features]: https://neovim.io/doc/user/vim_diff.html#nvim-features
-[nvim-news]: https://neovim.io/doc/user/news.html
-[Roadmap]: https://neovim.io/roadmap/
-[advanced UIs]: https://github.com/neovim/neovim/wiki/Related-projects#gui
-[Managed packages]: ./INSTALL.md#install-from-package
-[Debian]: https://packages.debian.org/testing/neovim
-[Ubuntu]: https://packages.ubuntu.com/search?keywords=neovim
-[Fedora]: https://packages.fedoraproject.org/pkgs/neovim/neovim/
-[Arch Linux]: https://www.archlinux.org/packages/?q=neovim
-[Void Linux]: https://voidlinux.org/packages/?arch=x86_64&q=neovim
-[Gentoo]: https://packages.gentoo.org/packages/app-editors/neovim
-[Homebrew]: https://formulae.brew.sh/formula/neovim
+```text
+Makefile            # Portable C11 build, strip, and ASan/UBSan test rules
+src/
+  main.c            # CLI parsing, boot timer, main event loop
+  term.c / term.h   # Raw mode, alt screen, SGR 1006 mouse, bracketed paste
+  buffer.c / .h     # UTF-8-safe line buffer, undo/redo, atomic save
+  layout.c / .h     # Binary split pane layout & hit-testing
+  finder.c / .h     # Lazy-allocated fuzzy file finder
+  modal.c / .h      # Modal state machine, dot-repeat, registers, commands
+  render.c / .h     # Zero-alloc dirty-cell ANSI renderer & modals
+  syntax.c / .h     # Viewport-only syntax highlighting
+  theme.c / .h      # 5 TrueColor themes + 256-color quantization
+tests/
+  test_ipp.c        # Unit, rollback, UTF-8, layout, and modal tests
+```
 
-<!-- vim: set tw=80: -->
+## License
+
+See [LICENSE.txt](./LICENSE.txt).

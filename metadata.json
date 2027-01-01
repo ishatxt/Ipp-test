@@ -1,0 +1,4 @@
+{
+  "name": "nvim.wasm RPC client",
+  "description": "Browser-based Neovim Msgpack-RPC ext_linegrid client powered by an in-memory modal editor worker."
+}

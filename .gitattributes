@@ -1,20 +1,7 @@
-*.h.in          linguist-language=C
-*.c.in          linguist-language=C
-*CMakeLists.txt linguist-language=CMake
-
-runtime/doc/*   linguist-documentation
-runtime/doc/builtin.txt linguist-generated
-
-# api.gen.lua, vimfn.gen.lua, etc.
-runtime/lua/vim/_meta/*.gen.lua linguist-generated
-
-src/xdiff/**    linguist-vendored
-src/cjson/**    linguist-vendored
-src/unicode/**  linguist-vendored
-
-.github/*           export-ignore
-# GHA "uses: $/.github/actions/…" gets our local actions via git export.
-.github/actions     -export-ignore
-
-runtime/doc/*.txt diff=helphelp
-runtime/pack/dist/opt/*/doc/*.txt diff=helphelp
+* text=auto eol=lf
+*.c text diff=c
+*.h text diff=c
+*.md text
+Makefile text eol=lf
+*.sh text eol=lf
+.github/* export-ignore
